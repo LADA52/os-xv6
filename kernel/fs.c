@@ -397,7 +397,9 @@ ireclaim(int dev)
 // The content (data) associated with each inode is stored
 // in blocks on the disk. The first NDIRECT block numbers
 // are listed in ip->addrs[].  The next NINDIRECT blocks are
-// listed in block ip->addrs[NDIRECT].
+// listed in the singly-indirect block ip->addrs[NDIRECT].
+// The last NDOUBLEINDIRECT blocks are reached through the
+// doubly-indirect block ip->addrs[NDIRECT+1].
 
 // Return the disk block address of the nth block in inode ip.
 // If there is no such block, bmap allocates one.
@@ -440,6 +442,48 @@ bmap(struct inode *ip, uint bn)
     return addr;
   }
 
+  bn -= NINDIRECT;
+
+  if(bn < NDOUBLEINDIRECT){
+    uint outer = bn / NINDIRECT;
+    uint inner = bn % NINDIRECT;
+
+    // Allocate the doubly-indirect root only when first needed.
+    if((addr = ip->addrs[NDIRECT+1]) == 0){
+      addr = balloc(ip->dev);
+      if(addr == 0)
+        return 0;
+      ip->addrs[NDIRECT+1] = addr;
+    }
+
+    // Find or allocate the selected second-level indirect block.
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    if((addr = a[outer]) == 0){
+      addr = balloc(ip->dev);
+      if(addr){
+        a[outer] = addr;
+        log_write(bp);
+      }
+    }
+    brelse(bp);
+    if(addr == 0)
+      return 0;
+
+    // Find or allocate the data block within that indirect block.
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    if((addr = a[inner]) == 0){
+      addr = balloc(ip->dev);
+      if(addr){
+        a[inner] = addr;
+        log_write(bp);
+      }
+    }
+    brelse(bp);
+    return addr;
+  }
+
   panic("bmap: out of range");
 }
 
@@ -469,6 +513,28 @@ itrunc(struct inode *ip)
     brelse(bp);
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
+  }
+
+  // Walk all allocated address entries, not just ip->size: a failed
+  // write may have allocated indirect blocks without adding file data.
+  if(ip->addrs[NDIRECT+1]){
+    struct buf *root = bread(ip->dev, ip->addrs[NDIRECT+1]);
+    uint *outer = (uint*)root->data;
+    for(i = 0; i < NINDIRECT; i++){
+      if(outer[i] == 0)
+        continue;
+      bp = bread(ip->dev, outer[i]);
+      a = (uint*)bp->data;
+      for(j = 0; j < NINDIRECT; j++){
+        if(a[j])
+          bfree(ip->dev, a[j]);
+      }
+      brelse(bp);
+      bfree(ip->dev, outer[i]);
+    }
+    brelse(root);
+    bfree(ip->dev, ip->addrs[NDIRECT+1]);
+    ip->addrs[NDIRECT+1] = 0;
   }
 
   ip->size = 0;
