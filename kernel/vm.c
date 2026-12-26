@@ -158,6 +158,10 @@ vmprint_walk(pagetable_t pagetable, int level, uint64 va)
 
     printf("%p: pte %p pa %p\n", (void*)entryva, (void*)pte,
            (void*)PTE2PA(pte));
+
+    // no R/W/X bits means it points to a lower-level table.
+    if(!PTE_LEAF(pte))
+      vmprint_walk((pagetable_t)PTE2PA(pte), level - 1, entryva);
   }
 }
 
