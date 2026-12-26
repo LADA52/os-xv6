@@ -1,0 +1,65 @@
+name: XV6 Assignment Autograder
+
+on:
+  push:
+    branches:
+      - fs-autograde
+
+permissions:
+  contents: read
+
+jobs:
+  grade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Download the current fs branch
+        uses: actions/checkout@v5
+        with:
+          ref: fs
+          persist-credentials: false
+
+      - name: Install XV6 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            gcc-riscv64-linux-gnu \
+            binutils-riscv64-linux-gnu \
+            qemu-system-misc \
+            gdb-multiarch \
+            python3 \
+            perl \
+            bc
+
+      - name: Check toolchain
+        run: |
+          riscv64-linux-gnu-gcc --version
+          qemu-system-riscv64 --version
+
+      - name: Run official autograder
+        run: |
+          set -o pipefail
+          echo "Grading commit: $(git rev-parse HEAD)"
+          make grade \
+            GRADEFLAGS="--color never -v --results $RUNNER_TEMP/grade-results.json" \
+            2>&1 | tee "$RUNNER_TEMP/grade.log"
+
+      - name: Display grading results
+        if: always()
+        run: |
+          echo "## XV6 Grading Results" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -f "$RUNNER_TEMP/grade-results.json" ]; then
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/grade-results.json" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+            grep 'Score:' "$RUNNER_TEMP/grade.log" \
+              >> "$GITHUB_STEP_SUMMARY" || true
+          else
+            echo "Grader did not produce a final score. Check the execution logs." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
