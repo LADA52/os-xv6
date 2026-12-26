@@ -237,16 +237,29 @@ void
 balloc(int used)
 {
   uchar buf[BSIZE];
-  int i;
+  int b, i;
 
   printf("balloc: first %d blocks have been allocated\n", used);
-  assert(used < BPB);
-  bzero(buf, BSIZE);
-  for(i = 0; i < used; i++){
-    buf[i/8] = buf[i/8] | (0x1 << (i%8));
+  assert(used <= FSSIZE);
+  for(b = 0; b < used; b += BPB){
+    bzero(buf, BSIZE);
+    for(i = 0; i < BPB && b + i < used; i++){
+      buf[i/8] |= 1 << (i%8);
+    }
+    printf("balloc: write bitmap block at sector %d\n", BBLOCK(b, sb));
+    wsect(BBLOCK(b, sb), buf);
   }
-  printf("balloc: write bitmap block at sector %d\n", sb.bmapstart);
-  wsect(sb.bmapstart, buf);
+}
+
+// The image is zeroed before iappend; a new address block starts empty.
+static uint
+allocblock(void)
+{
+  if(freeblock >= FSSIZE){
+    fprintf(stderr, "mkfs: out of blocks\n");
+    exit(1);
+  }
+  return freeblock++;
 }
 
 #define min(a, b) ((a) < (b) ? (a) : (b))
@@ -269,19 +282,39 @@ iappend(uint inum, void *xp, int n)
     assert(fbn < MAXFILE);
     if(fbn < NDIRECT){
       if(xint(din.addrs[fbn]) == 0){
-        din.addrs[fbn] = xint(freeblock++);
+        din.addrs[fbn] = xint(allocblock());
       }
       x = xint(din.addrs[fbn]);
-    } else {
+    } else if(fbn < NDIRECT + NINDIRECT){
       if(xint(din.addrs[NDIRECT]) == 0){
-        din.addrs[NDIRECT] = xint(freeblock++);
+        din.addrs[NDIRECT] = xint(allocblock());
       }
       rsect(xint(din.addrs[NDIRECT]), (char*)indirect);
       if(indirect[fbn - NDIRECT] == 0){
-        indirect[fbn - NDIRECT] = xint(freeblock++);
+        indirect[fbn - NDIRECT] = xint(allocblock());
         wsect(xint(din.addrs[NDIRECT]), (char*)indirect);
       }
       x = xint(indirect[fbn-NDIRECT]);
+    } else {
+      uint bn = fbn - NDIRECT - NINDIRECT;
+      uint outer = bn / NINDIRECT;
+      uint inner = bn % NINDIRECT;
+      uint child;
+
+      if(xint(din.addrs[NDIRECT+1]) == 0)
+        din.addrs[NDIRECT+1] = xint(allocblock());
+      rsect(xint(din.addrs[NDIRECT+1]), indirect);
+      if(indirect[outer] == 0){
+        indirect[outer] = xint(allocblock());
+        wsect(xint(din.addrs[NDIRECT+1]), indirect);
+      }
+      child = xint(indirect[outer]);
+      rsect(child, indirect);
+      if(indirect[inner] == 0){
+        indirect[inner] = xint(allocblock());
+        wsect(child, indirect);
+      }
+      x = xint(indirect[inner]);
     }
     n1 = min(n, (fbn + 1) * BSIZE - off);
     rsect(x, buf);

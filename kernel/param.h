@@ -10,9 +10,21 @@
 #define NDEV         10  // maximum major device number
 #define ROOTDEV       1  // device number of file system root disk
 #define MAXARG       32  // max exec arguments
-#define MAXOPBLOCKS  10  // max # of blocks any FS op writes
-#define LOGBLOCKS    (MAXOPBLOCKS*3)  // max data blocks in on-disk log
+#define MAXOPBLOCKS  10  // budget used by filewrite for chunk sizing
+// Truncating a fragmented large file can update all 25 bitmap blocks
+// in the LAB_FS disk, plus inode/directory metadata. Keep the original
+// write chunk size, but reserve enough journal space for any FS op.
+#ifdef LAB_FS
+#define MAXLOGOPBLOCKS 32
+#else
+#define MAXLOGOPBLOCKS MAXOPBLOCKS
+#endif
+#define LOGBLOCKS    (MAXLOGOPBLOCKS*3)  // max data blocks in on-disk log
+#ifdef LAB_FS
+#define NBUF         (LOGBLOCKS+4*NPROC+2) // pinned log + traversal buffers
+#else
 #define NBUF         (MAXOPBLOCKS*3)  // size of disk block cache
+#endif
 #ifdef LAB_FS
 #define FSSIZE       200000  // size of file system in blocks
 #else
